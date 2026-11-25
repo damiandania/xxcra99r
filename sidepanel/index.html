@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XXCRA99R</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img class="wordmark" src="../brand/logo/xxcra99r-wordmark-simple-blanc.svg" alt="XXCRA99R" height="14">
+      <span class="host" id="host">—</span>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="btnCapture" title="Capturar código, diseño, assets y animaciones">Capturar</button>
+      <button class="btn" id="btnInspect" title="Inspeccionar elemento (Alt+Shift+X)">Inspeccionar</button>
+      <button class="btn" id="btnRecord" title="Grabar las animaciones mientras navegas, haces scroll o hover">Grabar</button>
+      <button class="btn icon" id="btnZip" title="Descargar todo en .zip" disabled>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+    <details class="opts">
+      <summary>Opciones</summary>
+      <label class="opt"><input type="checkbox" id="optDebugger"> <span><b>Captura máxima</b> — usa DevTools protocol: scripts dinámicos, eval, hojas construidas e iframes. Chrome muestra un aviso mientras dura.</span></label>
+      <label class="opt"><input type="checkbox" id="optSourceMaps" checked> <span><b>Source maps</b> — reconstruye los archivos fuente originales (React, Vue, SCSS…) cuando el sitio los publica.</span></label>
+      <label class="opt"><input type="checkbox" id="optAssets" checked> <span><b>Assets en el ZIP</b> — imágenes, SVG, fuentes, vídeos, Lottie y modelos 3D.</span></label>
+      <label class="opt"><input type="checkbox" id="optHistory" checked> <span><b>Guardar historial</b> — cada captura se guarda en este navegador y sigue ahí al cerrar el panel o Chrome (pestaña Historial).</span></label>
+      <label class="opt"><input type="checkbox" id="optDeep"> <span><b>Modo profundo en este sitio</b> — recarga la página con ganchos que graban shaders WebGL, <code>el.animate()</code>, llamadas GSAP / anime.js, CSS-in-JS e IntersectionObserver desde el primer milisegundo.</span></label>
+    </details>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <div class="progress" id="progress" hidden><div></div></div>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist">
+    <button role="tab" data-tab="summary" aria-selected="true">Resumen</button>
+    <button role="tab" data-tab="anim">Animaciones <span class="count" id="cAnim"></span></button>
+    <button role="tab" data-tab="code">Código <span class="count" id="cCode"></span></button>
+    <button role="tab" data-tab="design">Diseño</button>
+    <button role="tab" data-tab="assets">Assets <span class="count" id="cAssets"></span></button>
+    <button role="tab" data-tab="inspect">Inspector <span class="count" id="cPicks"></span></button>
+    <button role="tab" data-tab="responsive">Responsive <span class="count" id="cResp"></span></button>
+    <button role="tab" data-tab="site">Sitio</button>
+    <button role="tab" data-tab="history">Historial</button>
+  </nav>
+
+  <main id="view"></main>
+
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

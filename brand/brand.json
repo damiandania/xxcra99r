@@ -1,0 +1,7 @@
+{
+  "name": "XXCRA99R",
+  "slug": "xxcra99r",
+  "wordmark": { "text": "XXCRA99R", "font": "Sixtyfour-Regular-static.ttf", "features": "ss03", "plainVariant": true },
+  "monogram": { "text": "XR", "slug": "xr", "glyphRatio": 0.4375, "radius": 0.22, "smallNeedsPlain": true },
+  "colours": { "ink": "#F4F4F6", "night": "#07080A" }
+}
