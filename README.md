@@ -19,6 +19,13 @@ Extensión de Chrome que, al abrirla sobre cualquier web, captura **todo su cód
 ### Varias páginas (pestaña Sitio)
 **Buscar páginas del sitio** lee `robots.txt` y `sitemap.xml` (también índices de sitemaps) y los enlaces del menú, la cabecera y el pie. Te da una lista con casillas agrupada por secciones, con las principales ya marcadas. Los enlaces peligrosos (cerrar sesión, borrar, carrito, admin) se omiten. **Recorrer** abre una pestaña nueva y en cada página: carga, hace scroll despacio grabando las animaciones, **pasa el ratón** por botones, enlaces, tarjetas y todo lo que tenga reglas `:hover` o `cursor: pointer` (con el ratón real de DevTools, sin hacer clic; hasta 2 elementos por tipo y 28 por página), y hace la captura completa (opcional: captura máxima, modo profundo, grabación, hover y responsive). El ZIP del sitio guarda el CSS/JS compartido una sola vez en `code/`, lo propio de cada página en `pages/`, y un design system y unas animaciones sumados de todo el sitio.
 
+### Comparar una copia con el original (pestaña Comparar)
+Para cuando clonas un sitio: pones la dirección del **original** y la de la **copia** (p. ej. `http://localhost:3000`), las páginas (una ruta por línea, o «Usar las marcadas en Sitio») y compara a los tamaños activos de la pestaña Responsive. Abre los dos en una pestaña nueva, uno tras otro, emulando cada ancho con DevTools, y:
+- **Píxeles**: capturas de página completa alineadas sección por sección (un desfase arriba no pinta de rojo todo lo de abajo). Lo que se mueve solo (vídeos, carruseles, cintas de logos) se detecta y se ignora (azul).
+- **Estilos**: empareja cada texto, botón e imagen por su contenido y compara tipografía, tamaño, interlineado, color, fondo, radio, borde, sombra, padding, opacidad, transición de hover, ancho, alto, posición y la distancia con el elemento anterior.
+- **Resultado**: % de parecido por página y ancho, la imagen de diferencias y la lista «propiedad: original → copia» en el panel; **Informe completo** abre una pestaña con las vistas Diferencias / Cortinilla / Lado a lado; **Copiar cambios** copia esa lista en Markdown para corregir a mano o pasársela a un agente; **Descargar (.zip)** guarda `index.html`, `DIFERENCIAS.md`, `resultado.json` e `img/`.
+- Cada comparación se guarda en el navegador (como el historial) y se puede volver a abrir o borrar desde la misma pestaña. No hace falta volver a recorrer el original: se mide en vivo en unos segundos por página y ancho.
+
 ### Historial
 Cada captura (y cada recorrido) se guarda en IndexedDB dentro del navegador y sigue ahí al cerrar el panel o Chrome. Desde la pestaña **Historial** se puede volver a ver, descargar el ZIP o borrar. Se desactiva en Opciones → Guardar historial.
 
@@ -43,11 +50,10 @@ manifest.json, background.js
 content/collector.js   análisis de la página (MAIN world) + grabadora
 content/inspector.js   inspector de elementos (overlay en Shadow DOM)
 content/hooks.js       ganchos del modo profundo (document_start)
-lib/                   captura de código, source maps, animaciones, design system, zip
-sidepanel/             interfaz
+lib/                   captura de código, source maps, animaciones, design system, comparador, zip
+sidepanel/             interfaz (panel lateral) e informe completo de una comparación
 brand/                 logo (wordmark + icono XR), generado con el método del brandkit XX99
 tests/                 tests de punta a punta con Playwright (fixture/ es una web local de prueba)
-tools/                 recorrido de un sitio desde la terminal y fusión de capturas
 ```
 
 ## Desarrollo
@@ -56,11 +62,7 @@ Los tests cargan la extensión en Chromium de Playwright (Chrome de marca ya no 
 ```bash
 npm install
 npx playwright install chromium
-npm test                  # captura, recorrido del sitio y responsive sobre tests/fixture (salidas en tests/out/)
+npm test                  # captura, recorrido del sitio, responsive y comparar sobre tests/fixture (salidas en tests/out/)
 ```
-
-Herramientas:
-- `node tools/crawl-site.mjs <url> <salida.zip> [/ruta,/otra]` — recorre el sitio entero sin abrir Chrome (captura máxima, modo profundo, grabación con scroll y hover, responsive; `NORESP=1` lo salta) y escribe el ZIP del sitio.
-- `python3 -I tools/merge-capture.py SITIO.zip MANUAL.zip CARPETA NOMBRE` — fusiona una captura manual de la home (con su grabación) en el ZIP de un recorrido: código y assets sin duplicar, la grabación en `pages/01-…/manual/`.
 
 Todo corre en local: nada sale del navegador.

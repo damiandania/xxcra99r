@@ -17,7 +17,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content/inspector.js'] });
     await chrome.tabs.sendMessage(tab.id, { type: 'scraper:inspector-toggle' });
   } catch (e) {
-    console.warn('Scraper: no se pudo activar el inspector', e);
+    console.warn('XXCRA99R: no se pudo activar el inspector', e);
   }
 });
 

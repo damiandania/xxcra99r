@@ -4,7 +4,8 @@ import { buildAnimationPack } from '../lib/animcode.js';
 import { buildDesignSystem, contrast, exportCssVars, exportTailwind, exportShadcn, exportDtcg, exportScss, exportDesignMd, oklchStr } from '../lib/design.js';
 import { analyzeResponsive, captureResponsive, detectBreakpoints, responsiveFiles, suggestWidths } from '../lib/responsive.js';
 import { absolutizeCss, bytes, escapeHtml as esc, fetchWithTimeout, hashStr, pool, prettyCss, prettyJs, sleep, slug, urlToPath } from '../lib/util.js';
-import { clearAll, deleteEntry, getMeta, getSession, listEntries, saveEntry, usage } from '../lib/store.js';
+import { clearAll, deleteCompare, deleteEntry, getCompare, getMeta, getSession, listCompares, listEntries, saveCompare, saveEntry, usage } from '../lib/store.js';
+import { compareZip, diffMarkdown, pct, planJobs, runCompare, tone } from '../lib/compare.js';
 import { discoverPages } from '../lib/sitemap.js';
 
 // ------------------------------------------------------------------ state
@@ -81,11 +82,11 @@ function hostOf(url) {
   }
 }
 
-async function download(name, content, type = 'text/plain') {
+async function download(name, content, type = 'text/plain', dir = slug(hostOf(S.url))) {
   const blob = content instanceof Blob ? content : new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   try {
-    await chrome.downloads.download({ url, filename: `XXCRA99R/${slug(hostOf(S.url))}/${name}`, conflictAction: 'uniquify' });
+    await chrome.downloads.download({ url, filename: `XXCRA99R/${dir}/${name}`, conflictAction: 'uniquify' });
   } catch {
     const a = document.createElement('a');
     a.href = url;
@@ -548,7 +549,7 @@ function renderAll() {
   $('#cPicks').textContent = S.picks.length || '';
   $('#cResp').textContent = S.responsive ? S.responsive.report.widths.length : '';
   document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === currentTab)));
-  const r = { summary: renderSummary, anim: renderAnim, code: renderCode, design: renderDesign, assets: renderAssets, inspect: renderInspect, responsive: renderResponsive, site: renderSite, history: renderHistory }[currentTab];
+  const r = { summary: renderSummary, anim: renderAnim, code: renderCode, design: renderDesign, assets: renderAssets, inspect: renderInspect, responsive: renderResponsive, site: renderSite, compare: renderCompare, history: renderHistory }[currentTab];
   const banner = S.fromHistory
     ? `<div class="card hist-banner"><span>Captura guardada · ${esc(new Date(S.fromHistory.capturedAt).toLocaleString('es'))}<br><b>${esc(S.data?.meta.title || S.url)}</b></span><button class="btn sm" data-act="leave-history">Volver a la página actual</button></div>`
     : '';
@@ -1583,6 +1584,201 @@ function renderSite() {
   <div id="siteProgress">${siteProgressHtml()}</div>`;
 }
 
+// ------------------------------------------------------------------ comparar: a copy (e.g. a clone on localhost) against the original
+const cmp = { orig: '', copy: '', paths: '', running: false, cancel: false, steps: [], run: null, images: null, urls: {}, sel: null, list: null, confirm: null };
+chrome.storage.local.get('compareForm').then(({ compareForm: f }) => {
+  if (f) Object.assign(cmp, { orig: f.orig || '', copy: f.copy || '', paths: f.paths || '' });
+  if (currentTab === 'compare') renderAll();
+});
+const saveCmpForm = () => chrome.storage.local.set({ compareForm: { orig: cmp.orig, copy: cmp.copy, paths: cmp.paths } });
+const isHttp = (u) => /^https?:\/\/[^/]/i.test(u || '');
+const cmpOrig = () => cmp.orig.trim() || (isHttp(S.url) ? S.url : '');
+// one path per line (a full URL works too: only its path is kept)
+const cmpPaths = () =>
+  [...new Set(cmp.paths.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).map((p) => {
+    try {
+      const u = new URL(p, 'http://x');
+      return u.pathname + u.search;
+    } catch {
+      return null;
+    }
+  }).filter(Boolean))];
+const cmpMinutes = (n) => Math.max(1, Math.round((n * 16) / 60));
+function cmpBtnLabel() {
+  const w = activeWidths().length;
+  const p = cmpPaths().length || 1;
+  return w ? `Comparar ${p} página${p === 1 ? '' : 's'} × ${w} tamaño${w === 1 ? '' : 's'} · ~${cmpMinutes(p * w)} min` : 'Activa al menos un tamaño en Responsive';
+}
+function updateCmpBtn() {
+  const btn = view.querySelector('[data-act="cmp-run"]');
+  if (!btn) return;
+  btn.textContent = cmpBtnLabel();
+  btn.disabled = !activeWidths().length;
+}
+
+async function loadCompares() {
+  try {
+    cmp.list = await listCompares();
+    if (!cmp.run && !cmp.running && cmp.list.length) {
+      const saved = await getCompare(cmp.list[0].id);
+      if (saved) showRun(saved.run, saved.images);
+    }
+  } catch (e) {
+    cmp.list = [];
+    console.warn('compares', e);
+  }
+  if (currentTab === 'compare') renderAll();
+}
+
+function showRun(run, images) {
+  Object.values(cmp.urls).forEach((u) => URL.revokeObjectURL(u));
+  cmp.run = run;
+  cmp.images = images;
+  cmp.urls = Object.fromEntries(Object.entries(images).map(([name, blob]) => [name, URL.createObjectURL(blob)]));
+  const first = run.results.find((r) => !r.error);
+  cmp.sel = first ? `${first.slug}-${first.width}` : null;
+}
+
+async function compareRun() {
+  const orig = cmpOrig();
+  const copyUrl = cmp.copy.trim();
+  if (!isHttp(orig)) return setStatus('Pon la dirección del original (https://…).', 'err');
+  if (!isHttp(copyUrl)) return setStatus('Pon la dirección de la copia (p. ej. http://localhost:3000).', 'err');
+  const widths = activeWidths();
+  if (!widths.length) return setStatus('Activa al menos un tamaño en la pestaña Responsive.', 'err');
+  let jobs;
+  try {
+    jobs = planJobs(orig, copyUrl, cmpPaths());
+  } catch {
+    return setStatus('Alguna dirección no es válida.', 'err');
+  }
+  cmp.orig = orig;
+  saveCmpForm();
+  Object.assign(cmp, { running: true, cancel: false, steps: jobs.flatMap((j) => widths.map((w) => ({ key: `${j.slug}-${w}`, path: j.path, width: w, status: 'pendiente' }))) });
+  renderAll();
+  const origTab = tabId;
+  let work = null;
+  const t0 = Date.now();
+  try {
+    const win = await chrome.windows.getCurrent();
+    work = await chrome.tabs.create({ url: 'about:blank', active: true, windowId: win.id, ...(origTab != null ? { openerTabId: origTab } : {}) });
+    const PHASE = { original: 'Midiendo el original…', copia: 'Midiendo la copia…', comparando: 'Comparando…' };
+    const { run, images } = await runCompare({
+      tabId: work.id,
+      original: orig,
+      copy: copyUrl,
+      jobs,
+      widths,
+      navigate: (u) => navigateAndWait(work.id, u),
+      cancelled: () => cmp.cancel,
+      progress: (i, total, job, width, phase, r) => {
+        const st = cmp.steps.find((x) => x.key === `${job.slug}-${width}`);
+        if (phase === 'hecho') Object.assign(st, { status: r.error ? 'error' : 'ok', msg: r.error || '', score: r.score });
+        else Object.assign(st, { status: 'capturando', msg: PHASE[phase] });
+        setStatus(`[${i}/${total}] ${job.path} · ${width}px · ${phase === 'hecho' ? (r.error ? 'error' : pct(r.score)) : PHASE[phase]}`, 'busy');
+        renderCmpProgress();
+      },
+    });
+    cmp.steps.forEach((st) => st.status === 'pendiente' && (st.status = 'omitida'));
+    if (run.results.some((r) => !r.error)) {
+      await saveCompare(run, images);
+      showRun(run, images);
+      cmp.list = await listCompares();
+      setStatus(`Comparación lista · parecido medio ${pct(run.avg)} · ${Math.round((Date.now() - t0) / 1000)} s${run.cancelled ? ' (detenida)' : ''}`);
+    } else setStatus(run.cancelled ? 'Comparación detenida.' : `No se pudo comparar: ${run.results[0]?.error || 'error'}`, 'err');
+  } catch (e) {
+    setStatus(`Error al comparar: ${e.message || e}`, 'err');
+  } finally {
+    cmp.running = false;
+    if (work) await chrome.tabs.remove(work.id).catch(() => {});
+    if (origTab != null) await chrome.tabs.update(origTab, { active: true }).catch(() => {});
+    renderAll();
+  }
+}
+
+const cmpIcon = { pendiente: '○', capturando: '◐', ok: '●', error: '✕', omitida: '–' };
+function cmpProgressHtml() {
+  if (!cmp.running) return '';
+  const done = cmp.steps.filter((s) => s.status === 'ok' || s.status === 'error').length;
+  return `<div class="section"><h3>Comparando <span class="n">${done}/${cmp.steps.length}</span></h3>${cmp.steps
+    .map((s) => `<div class="crawl-row st-${s.status}"><span class="ci">${cmpIcon[s.status]}</span><div class="ct"><b>${esc(s.path)} · ${s.width}px</b><span>${esc(s.status === 'ok' ? pct(s.score) : s.msg || s.status)}</span></div></div>`)
+    .join('')}</div>`;
+}
+function renderCmpProgress() {
+  const box = document.getElementById('cmpProgress');
+  if (box) box.innerHTML = cmpProgressHtml();
+}
+
+const openReport = (anchor = '') => chrome.tabs.create({ url: chrome.runtime.getURL(`sidepanel/report.html?id=${cmp.run.id}${anchor ? `#${anchor}` : ''}`), active: true });
+
+function cmpResultHtml() {
+  const run = cmp.run;
+  if (!run || cmp.running) return '';
+  const widths = [...new Set(run.results.map((r) => r.width))].sort((a, b) => a - b);
+  const paths = [...new Set(run.results.map((r) => r.path))];
+  const grid = `<table class="cmp-grid"><thead><tr><th>página</th>${widths.map((w) => `<th>${w}</th>`).join('')}</tr></thead><tbody>${paths
+    .map(
+      (p) =>
+        `<tr><td title="${esc(p)}">${esc(p)}</td>${widths
+          .map((w) => {
+            const r = run.results.find((x) => x.path === p && x.width === w);
+            if (!r) return '<td>—</td>';
+            const key = `${r.slug}-${w}`;
+            return `<td><button data-act="cmp-sel" data-key="${key}" class="${r.error ? 'tone-bad' : `tone-${tone(r.score)}`}${cmp.sel === key ? ' sel' : ''}" title="${esc(r.error || `${r.elements.length} estilos distintos · ${r.missing.length} faltan · ${r.extra.length} sobran`)}">${r.error ? 'error' : pct(r.score)}</button></td>`;
+          })
+          .join('')}</tr>`
+    )
+    .join('')}</tbody></table>`;
+  const r = run.results.find((x) => `${x.slug}-${x.width}` === cmp.sel);
+  let detail = '';
+  if (r?.error) detail = `<div class="meta" style="color:var(--x-red)">${esc(r.error)}</div>`;
+  else if (r) {
+    const items = (arr, n, f) => (arr.length ? `<ul class="cmp-list">${arr.slice(0, n).map(f).join('')}</ul>${arr.length > n ? `<div class="meta" style="margin-top:4px">… y ${arr.length - n} más en el informe completo</div>` : ''}` : '<div class="meta">Nada.</div>');
+    detail = `<div class="section"><div class="cmp-detail-h"><b>${esc(r.path)} · ${r.width}px</b><span class="tone-${tone(r.score)}">${pct(r.score)}</span></div>
+      <div class="meta">altura ${r.heights.original}px → ${r.heights.copia}px · ${r.sections} secciones · ${r.matched} elementos emparejados${r.ignored ? ' · azul = se mueve solo' : ''}</div>
+      <div class="cmp-shot" data-act="cmp-open" data-key="${cmp.sel}" title="Abrir en el informe completo"><img src="${cmp.urls[r.img.diff] || ''}" alt="Diferencias a ${r.width}px"></div>
+      <div class="section"><h3>Estilos distintos <span class="n">${r.elements.length}</span></h3>${items(r.elements, 25, (e) => `<li><b>${esc(e.tag)}</b> «${esc(e.text.slice(0, 60))}»<ul>${e.diffs.map((d) => `<li>${esc(d.prop)}: <code>${esc(d.a)}</code> → <code>${esc(d.b)}</code></li>`).join('')}</ul></li>`)}</div>
+      <div class="section"><h3>Faltan en la copia <span class="n">${r.missing.length}</span></h3>${items(r.missing, 12, (e) => `<li>${e.kind === 'media' ? 'imagen' : esc(e.tag)} «${esc(e.text.slice(0, 60))}»</li>`)}</div>
+      <div class="section"><h3>Sobran en la copia <span class="n">${r.extra.length}</span></h3>${items(r.extra, 12, (e) => `<li>${e.kind === 'media' ? 'imagen' : esc(e.tag)} «${esc(e.text.slice(0, 60))}»</li>`)}</div></div>`;
+  }
+  return `<div class="card" style="padding:12px;margin-bottom:14px">
+    <div class="row" style="align-items:baseline;justify-content:space-between"><span class="cmp-score tone-${tone(run.avg)}">${pct(run.avg)}</span><span class="meta">${esc(new Date(run.date).toLocaleString('es'))}</span></div>
+    <div class="meta" style="margin:2px 0 10px">parecido visual medio · <b>${esc(hostOf(run.original))}</b> → <b>${esc(run.copy.replace(/^https?:\/\//, ''))}</b></div>
+    ${grid}
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="cmp-open">Informe completo</button><button class="btn sm" data-act="cmp-md" title="La lista de cambios «original → copia» en Markdown, para corregir a mano o pasársela a un agente">Copiar cambios</button><button class="btn sm" data-act="cmp-zip">Descargar (.zip)</button></div>
+  </div>${detail}`;
+}
+
+function renderCompare() {
+  const orig = cmpOrig();
+  const sizes = activeWidths().map((w) => {
+    const v = sizeOf(w);
+    return `<span class="chip">${v ? sizeIcon(v) : ''}${v ? `${esc(v.name)} ` : ''}<i>${w}</i></span>`;
+  });
+  const siteN = crawl.pages ? crawl.pages.filter((p) => crawl.checked.has(p.url) && !p.unsafe).length : 0;
+  const dis = cmp.running ? 'disabled' : '';
+  const form = `<div class="card" style="padding:12px;margin-bottom:14px">
+    <div class="meta" style="margin-bottom:10px">Compara una copia (tu clon en local, por ejemplo) con el original. Abre los dos en una pestaña nueva a cada tamaño, hace capturas de página completa y mide cada texto, botón e imagen: te da el % de parecido y la lista de lo que hay que corregir.</div>
+    <label class="field"><span>Original <button class="btn sm" data-act="cmp-here" ${dis} title="Usar la dirección de la pestaña actual">Esta pestaña</button></span><input id="cmpOrig" type="url" placeholder="https://sitio-original.com" value="${esc(orig)}" ${dis}></label>
+    <label class="field"><span>Copia</span><input id="cmpCopy" type="url" placeholder="http://localhost:3000" value="${esc(cmp.copy)}" ${dis}><i>Con varias páginas es la base: se le añade la ruta de cada una.</i></label>
+    <label class="field"><span>Páginas ${siteN ? `<button class="btn sm" data-act="cmp-site" ${dis}>Usar las ${siteN} marcadas en Sitio</button>` : ''}</span><textarea id="cmpPaths" rows="3" placeholder="/\n/about" ${dis}>${esc(cmp.paths)}</textarea><i>Una ruta por línea. Vacío: solo la página del original.</i></label>
+    <div class="field"><span>Tamaños <button class="btn sm" data-act="cmp-sizes">Cambiar en Responsive</button></span><div class="chips cmp-sizes">${sizes.join('') || '<span class="meta">Ninguno activo.</span>'}</div></div>
+    ${cmp.running
+      ? `<button class="btn" data-act="cmp-stop" style="width:100%">${cmp.cancel ? 'Deteniendo…' : 'Detener'}</button>`
+      : `<button class="btn primary" data-act="cmp-run" style="width:100%" ${activeWidths().length ? '' : 'disabled'}>${cmpBtnLabel()}</button>`}
+    <div class="meta" style="margin-top:6px">La pestaña nueva se cierra al terminar. Chrome muestra un aviso de depuración mientras dura.</div>
+  </div>`;
+  const list = cmp.list?.length
+    ? `<div class="section"><h3>Comparaciones guardadas <span class="n">${cmp.list.length}</span></h3>${cmp.list
+        .map(
+          (c) => `<div class="card hist-row"><div class="hist-top"><span class="hist-ico tone-${tone(c.avg)}">●</span><div class="hist-t"><b>${esc(hostOf(c.original))} → ${esc(c.copy.replace(/^https?:\/\//, ''))}</b><span>${pct(c.avg)} · ${c.pages.length} pág. × ${c.widths.length} tamaños · ${esc(new Date(c.date).toLocaleString('es'))}</span></div>
+          <button class="btn sm" data-act="cmp-load" data-cid="${c.id}" ${cmp.run?.id === c.id ? 'disabled' : ''}>${cmp.run?.id === c.id ? 'Abierta' : 'Abrir'}</button><button class="btn sm${cmp.confirm === c.id ? ' danger' : ''}" data-act="cmp-del" data-cid="${c.id}">${cmp.confirm === c.id ? '¿Borrar?' : '✕'}</button></div></div>`
+        )
+        .join('')}</div>`
+    : '';
+  return `${form}<div id="cmpProgress">${cmpProgressHtml()}</div>${cmpResultHtml()}${list}`;
+}
+
 // ------------------------------------------------------------------ events
 view.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
@@ -1807,6 +2003,71 @@ view.addEventListener('click', async (e) => {
     case 'site-zip':
       siteZipDownload('current');
       break;
+    case 'cmp-run':
+      compareRun();
+      break;
+    case 'cmp-stop':
+      cmp.cancel = true;
+      renderAll();
+      break;
+    case 'cmp-here':
+      if (isHttp(S.url)) cmp.orig = S.url;
+      saveCmpForm();
+      renderAll();
+      break;
+    case 'cmp-site':
+      cmp.paths = crawl.pages
+        .filter((p) => crawl.checked.has(p.url) && !p.unsafe)
+        .map((p) => new URL(p.url).pathname + new URL(p.url).search)
+        .join('\n');
+      if (crawl.origin) cmp.orig = crawl.origin + '/';
+      saveCmpForm();
+      renderAll();
+      break;
+    case 'cmp-sizes':
+      currentTab = 'responsive';
+      renderAll();
+      break;
+    case 'cmp-sel':
+      cmp.sel = el.dataset.key;
+      renderAll();
+      break;
+    case 'cmp-open':
+      if (cmp.run) openReport(el.dataset.key || '');
+      break;
+    case 'cmp-md':
+      if (cmp.run) copy(diffMarkdown(cmp.run));
+      break;
+    case 'cmp-zip':
+      if (cmp.run) {
+        setStatus('Construyendo ZIP…', 'busy');
+        const blob = await compareZip(cmp.run, cmp.images);
+        const host = slug(hostOf(cmp.run.original));
+        await download(`comparacion-${host}-${cmp.run.date.slice(0, 16).replace(/[^\d]/g, '')}.zip`, blob, 'application/zip', host);
+        setStatus(`ZIP listo (${bytes(blob.size)})`);
+      }
+      break;
+    case 'cmp-load': {
+      const saved = await getCompare(el.dataset.cid);
+      if (saved) showRun(saved.run, saved.images);
+      renderAll();
+      break;
+    }
+    case 'cmp-del':
+      if (cmp.confirm !== el.dataset.cid) {
+        cmp.confirm = el.dataset.cid;
+        renderAll();
+        break;
+      }
+      cmp.confirm = null;
+      await deleteCompare(el.dataset.cid);
+      if (cmp.run?.id === el.dataset.cid) {
+        Object.values(cmp.urls).forEach((u) => URL.revokeObjectURL(u));
+        Object.assign(cmp, { run: null, images: null, urls: {}, sel: null });
+      }
+      toast('Comparación borrada');
+      loadCompares();
+      break;
     case 'site-view': {
       const i = crawl.results.findIndex((r) => r.url === el.dataset.url);
       const r = crawl.results[i];
@@ -1885,6 +2146,12 @@ view.addEventListener('input', (e) => {
     updateRespBtn();
     return;
   }
+  if (['cmpOrig', 'cmpCopy', 'cmpPaths'].includes(e.target.id)) {
+    cmp[{ cmpOrig: 'orig', cmpCopy: 'copy', cmpPaths: 'paths' }[e.target.id]] = e.target.value;
+    saveCmpForm();
+    updateCmpBtn();
+    return;
+  }
   if (e.target.id !== 'codeSearch') return;
   sub.codeQuery = e.target.value;
   const list = reg.get(e.target.dataset.listId);
@@ -1926,6 +2193,7 @@ $('#tabs').addEventListener('click', (e) => {
   if (!b) return;
   currentTab = b.dataset.tab;
   if (currentTab === 'history') loadHistory();
+  if (currentTab === 'compare') loadCompares();
   renderAll();
   window.scrollTo(0, 0);
 });
@@ -1969,7 +2237,7 @@ function switchTo(tab) {
   renderAll();
 }
 chrome.tabs.onActivated.addListener(async ({ tabId: id }) => {
-  if (pinnedTab || crawl.running) return;
+  if (pinnedTab || crawl.running || cmp.running) return;
   const tab = await chrome.tabs.get(id);
   const win = await chrome.windows.getCurrent();
   if (tab.windowId === win.id) switchTo(tab);
@@ -1994,4 +2262,4 @@ chrome.tabs.onUpdated.addListener((id, info, tab) => {
 });
 
 attachToActiveTab();
-if (pinnedTab) window.__xcr = { buildZip, buildClone, buildSiteZip, listEntries, getSession, get S() { return S; }, get crawl() { return crawl; } };
+if (pinnedTab) window.__xcr = { buildZip, buildClone, buildSiteZip, listEntries, getSession, get S() { return S; }, get crawl() { return crawl; }, get cmp() { return cmp; } };
