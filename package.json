@@ -5,11 +5,11 @@
   "description": "XXCRA99R — Chrome extension that captures a website's code, design system, assets and animations",
   "type": "module",
   "scripts": {
-    "test": "node tests/capture.mjs && node tests/site.mjs && node tests/responsive.mjs",
+    "test": "node tests/capture.mjs && node tests/site.mjs && node tests/responsive.mjs && node tests/compare.mjs",
     "test:capture": "node tests/capture.mjs",
     "test:site": "node tests/site.mjs",
     "test:responsive": "node tests/responsive.mjs",
-    "crawl": "node tools/crawl-site.mjs"
+    "test:compare": "node tests/compare.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.1"
