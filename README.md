@@ -1,5 +1,7 @@
 # XXCRA99R
 
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE) ![Chrome MV3](https://img.shields.io/badge/Chrome-MV3-4285F4?logo=googlechrome&logoColor=white)
+
 Extensión de Chrome que, al abrirla sobre cualquier web, captura **todo su código, su diseño, sus assets y sobre todo sus animaciones**. Inspirada en Woblo, con foco en el código.
 
 ## Instalar
@@ -66,3 +68,9 @@ npm test                  # captura, recorrido del sitio, responsive y comparar 
 ```
 
 Todo corre en local: nada sale del navegador.
+
+## Licencia
+[MIT](LICENSE) © 2026 Damian. Puedes usar, copiar, modificar y redistribuir el código, también en proyectos comerciales, siempre que conserves el aviso de copyright y la licencia. Se ofrece tal cual, sin garantía.
+
+- Las fuentes Inter y Sixtyfour tienen su propia licencia (SIL OFL 1.1): ver [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+- **Marca**: el nombre XXCRA99R, el monograma XR y los logos de `brand/logo/` e `icons/` no forman parte de la licencia MIT. Una versión modificada que se publique debe llevar otro nombre y otro logo.

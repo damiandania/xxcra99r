@@ -3,6 +3,7 @@
   "name": "XXCRA99R",
   "version": "1.0.0",
   "description": "Captura el código, el diseño, los assets y las animaciones de cualquier web.",
+  "homepage_url": "https://github.com/damiandania/xxcra99r",
   "minimum_chrome_version": "125",
   "permissions": [
     "sidePanel",
